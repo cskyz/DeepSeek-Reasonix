@@ -71,6 +71,28 @@ func TestParallelTasksRejectsHiddenDependencyFieldBeforeRuntimeLookup(t *testing
 	}
 }
 
+func TestParallelTasksRejectsUnboundedBatchBeforeRuntimeLookup(t *testing.T) {
+	tasks := make([]parallelTaskItem, parallelTasksMaxTasks+1)
+	for i := range tasks {
+		tasks[i].Prompt = "inspect"
+	}
+	args, err := json.Marshal(map[string]any{"tasks": tasks})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+
+	_, err = (&ParallelTasksTool{}).Execute(context.Background(), args)
+	if err == nil {
+		t.Fatal("Execute returned nil error for an oversized batch")
+	}
+	if !strings.Contains(err.Error(), "at most 64 tasks") {
+		t.Fatalf("Execute error = %v, want bounded-task rejection", err)
+	}
+	if strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("Execute looked up runtime before enforcing the batch cap: %v", err)
+	}
+}
+
 func TestParallelTasksForegroundCompletesAndClosesWorkers(t *testing.T) {
 	task := newTestTaskTool(t, parallelStaticProvider{}, tool.NewRegistry(), "sys", "", "", nil)
 	parallel := NewParallelTasksTool(task, tool.NewRegistry())
@@ -393,7 +415,7 @@ func TestChildMaxStepsSharedDefault(t *testing.T) {
 
 func TestTaskToolPropagatesDeliveryProfileToSubagents(t *testing.T) {
 	task := (&TaskTool{}).WithDeliveryProfile(true)
-	opts := task.subagentOptions(context.Background(), 0, nil, 0, 1, "")
+	opts := task.subagentOptions(context.Background(), 0, nil, 0, 1, "", nil)
 	if !opts.DeliveryProfile {
 		t.Fatal("sub-agent options did not inherit delivery profile")
 	}
@@ -405,7 +427,7 @@ func TestTaskToolSharesWorkspaceLeaseWithSubagents(t *testing.T) {
 		t.Fatalf("New workspace lease: %v", err)
 	}
 	task := (&TaskTool{}).WithWorkspaceLease(owner)
-	opts := task.subagentOptions(context.Background(), 0, nil, 0, 1, "")
+	opts := task.subagentOptions(context.Background(), 0, nil, 0, 1, "", nil)
 	if opts.WorkspaceLease != owner {
 		t.Fatal("sub-agent options did not share the parent's workspace lease owner")
 	}
